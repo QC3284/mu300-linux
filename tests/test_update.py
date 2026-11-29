@@ -1,6 +1,7 @@
 """mu300-update, sourced for its functions (MU300_LIB=1) against a fake Linux partition (MU300_DISK): which files of a
 release it takes, the kernel choice, the byte helpers it edits boot image headers with, and whether a kernel bundle
 may go onto this device."""
+import hashlib
 import io
 import os
 import re
@@ -788,6 +789,36 @@ class FromStock(UpdateBase):
         for shell in self.each_shell():
             self.assertNotEqual(self.up(shell, f'kernel_modules_into_systems "{b}"', MU300_NO_DEPMOD=1).returncode, 0)
 
+    def test_the_builtin_list_of_every_system_follows_the_bundle(self):
+        # D3: a kernel swap replaced the .ko of every system but left its modules.builtin/modules.builtin.modinfo
+        # from the previous build (the device round's rootfs kept 0fa5ea2b/60ab8193 while the bundle carried
+        # da343b1a/cbacfc2e); modprobe of a built-in driver reads that list, so every system's must be the
+        # booted kernel's - OpenWrt's as well as Ubuntu's
+        b = self.tmp / 'bundle'
+        (b / 'modules').mkdir(parents=True)
+        (b / 'modules' / 'a.ko').write_bytes(b'a')
+        (b / 'kernel.release').write_text('7.2.8\n')
+        (b / 'modules.builtin').write_text('kernel/new-builtin.ko\n')
+        (b / 'modules.builtin.modinfo').write_bytes(b'builtin new\n')
+        (self.disk / 'openwrt').mkdir()
+        for shell in self.each_shell():
+            for base in ('ubuntu/lib/modules/7.2.8', 'openwrt/lib/modules/7.2.8'):
+                (self.disk / base / 'extra').mkdir(parents=True, exist_ok=True)
+                (self.disk / base / 'modules.builtin').write_bytes(b'old builtin\n')
+                (self.disk / base / 'modules.builtin.modinfo').write_bytes(b'old modinfo\n')
+            r = self.up(shell, f'kernel_modules_into_systems "{b}"', MU300_NO_DEPMOD=1)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            for base in ('ubuntu/lib/modules/7.2.8', 'openwrt/lib/modules/7.2.8'):
+                self.assertEqual((self.disk / base / 'modules.builtin').read_bytes(), b'kernel/new-builtin.ko\n')
+                self.assertEqual((self.disk / base / 'modules.builtin.modinfo').read_bytes(), b'builtin new\n')
+        # a bundle from before the list was carried names none: what a system has stays (another kernel's)
+        (b / 'modules.builtin').unlink()
+        (b / 'modules.builtin.modinfo').unlink()
+        for shell in self.each_shell():
+            r = self.up(shell, f'kernel_modules_into_systems "{b}"', MU300_NO_DEPMOD=1)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual((self.disk / 'openwrt/lib/modules/7.2.8/modules.builtin').read_bytes(),
+                             b'kernel/new-builtin.ko\n')
     def test_a_new_boot_image_unlocks_for_its_trial(self):
         src = (BIN / 'mu300-update').read_text()
         bu = src[src.index('boot_update_run() {'):src.index('\n}\n', src.index('boot_update_run() {'))]
@@ -1061,6 +1092,8 @@ class KernelStep(UpdateBase):
             u, o = self.mod_dirs()
             self.assertEqual(self.ko(u), new)
             self.assertEqual(self.ko(o), new)
+            # D3: the built-in list of OpenWrt's set comes with the .ko (the system's had the previous build's)
+            self.assertEqual((o / 'modules.builtin').read_bytes(), b'kernel/x.ko\n')
             self.assertEqual((u / 'a.ko').stat().st_ino, (o / 'a.ko').stat().st_ino)
             self.assertEqual((u / 'a.ko').stat().st_nlink, 2)
             # the set the image before runs with is kept with it, as the same files (no copy)
@@ -1317,6 +1350,72 @@ class KernelStep(UpdateBase):
         self.assertIn('need=$(kernel_need_kb "$tag")', branch)
         un = src[src.index('update_need() {'):src.index('\n}\n', src.index('update_need() {'))]
         self.assertIn('kernel_need_kb', un)
+    def adopted_image(self, img, generic, device):
+        """the image in the slot already this bundle's: header v4, the bundle's Image and generic segment, and a
+        device segment of our own before it (boot_slot_is_this_image is what recognizes it) - the boot files that
+        name it are the ones an installer or a hand-written image leaves absent"""
+        ksz = len(img)
+        rsz = len(device) + len(generic)
+        roff = 4096 + (ksz + 4095) // 4096 * 4096
+        vbo, vbmeta = 1 << 20, b'V' * 2304
+        body = bytearray(vbo)          # the image body dd reads back (the footer lives after it)
+        body[0:8] = b'ANDROID!'
+        struct.pack_into('<III', body, 8, ksz, rsz, 0)
+        struct.pack_into('<I', body, 40, 4)
+        body[4096:4096 + ksz] = img
+        body[roff:roff + len(device)] = device
+        body[roff + len(device):roff + rsz] = generic
+        footer = bytearray(64)
+        footer[0:4] = b'AVBf'
+        struct.pack_into('>IIQQQ', footer, 4, 1, 0, vbo, vbo, len(vbmeta))
+        part = bytearray(self.PSIZE)
+        part[0:len(body)] = body
+        part[vbo:vbo + len(vbmeta)] = vbmeta
+        part[-64:] = footer
+        self.part.write_bytes(bytes(part))
+        return bytes(body)
+
+    def test_the_boot_command_ends_zero_when_the_slot_already_holds_the_image(self):
+        # D2: an adopt writes no boot image, so BOOT_CHANGED stays empty; `mu300-update boot` ended 1 all the same
+        # (the last `[ -n "$BOOT_CHANGED" ] && ...` of the old arm was the script's last command). The device
+        # round saw exactly that: 'boot: already up to date' with rc=1
+        src = (BIN / 'mu300-update').read_text()
+        self.assertIn('    boot) boot_cmd ;;\n', src)
+        for shell in self.each_shell():
+            self.systems({'a.ko': b'old a'})
+            b = self.make_bundle({'a.ko': b'new a'})
+            with tarfile.open(b) as t:
+                img = t.extractfile('./Image').read()
+                generic = t.extractfile('./ramdisk-generic.lz4').read()
+            device = b'\x02\x21\x4c\x18' + b'device' * 10
+            body = self.adopted_image(img, generic, device)
+            image_before = self.part.read_bytes()
+            r = self.up(shell, (self.STUBS % self.PSIZE) + 'boot_cmd; echo "rc=$?"', PART=self.part, SRC=self.src,
+                        MU300_NO_DEPMOD=1, MU300_RELEASE='v2026.10.18.1', **self.busybox_applets(shell))
+            self.assertIn('rc=0', r.stdout, r.stderr)
+            self.assertIn('boot: already up to date (v2026.10.18.1)', r.stdout)
+            self.assertNotIn('Reboot to start', r.stdout)   # nothing was written, so nothing to reboot for
+            # zero writes to the boot partition; the slot's own files are what the adopt wrote down
+            self.assertEqual(self.part.read_bytes(), image_before)
+            self.assertEqual(hashlib.sha256(body).hexdigest(),
+                             (self.disk / 'boot/written.sha256').read_text().strip())
+            self.assertEqual(hashlib.sha256(img + generic).hexdigest(),
+                             (self.disk / 'boot/installed.id').read_text().strip())
+            self.assertEqual((self.disk / 'boot/installed.tag').read_text().strip(), 'v2026.10.18.1')
+            self.assertEqual((self.disk / 'boot/device-ramdisk.lz4').read_bytes(), device)
+            self.assertEqual(self.leftovers(), [])
+
+    def test_the_boot_command_keeps_the_steps_failure(self):
+        # the boot arm's success path now ends 0; a step that fails must still end the run nonzero
+        for shell in self.each_shell():
+            self.systems({'a.ko': b'old a'})
+            self.old_image()
+            r = self.up(shell, (self.STUBS % self.PSIZE) + 'boot_cmd; echo "rc=$?"', PART=self.part, SRC=self.src,
+                        MU300_NO_DEPMOD=1, MU300_RELEASE='v2026.10.18.1',
+                        MU300_KERNEL_BUNDLE=self.tmp / 'missing.tar.gz', **self.busybox_applets(shell))
+            self.assertIn('rc=1', r.stdout, r.stderr)
+            self.assertIn('not found', r.stderr)
+
 
 class Lock(UpdateBase):
     """One mu300-update at a time: the second says who holds the lock and exits 1 before it touches anything.

@@ -3277,11 +3277,16 @@ kernel_modules_into_systems() {  # kernel_modules_into_systems BUNDLE_DIR (unpac
         # would otherwise stay loadable. Removed, then linked: never written into (the delta block)
         mkdir -p "$_d" && rm -f "$_d"/*.ko && mod_link "$1/modules" "$_d" ||
             { echo "boot: installing the modules into $_os failed" >&2; return 1; }
+        # what the kernel has built in (bundles from v2026.09.29 on): modprobe of a built-in driver then succeeds
+        # in every system (OpenWrt's as well - it reads modules.builtin too), and on Ubuntu depmod stops warning.
+        # The set replaced is the kernel's: after a kernel swap a system kept the previous build's list (the
+        # device round's rootfs had 0fa5ea2b/60ab8193 while the bundle carried da343b1a/cbacfc2e, 2026-11-29).
+        # Removed first, never written into: the image's file may be a second name of the previous version's (the
+        # delta block).
+        for _f in modules.builtin modules.builtin.modinfo; do
+            [ ! -f "$1/$_f" ] || { rm -f "$DISK/$_os/lib/modules/$_krel/$_f"; cp "$1/$_f" "$DISK/$_os/lib/modules/$_krel/"; }
+        done
         if [ "$_os" = ubuntu ]; then
-            # what the kernel has built in (bundles from v2026.09.29 on): modprobe of a built-in driver then
-            # succeeds, and depmod stops warning (removed first, never written into: the image's file may be a
-            # second name of the previous version's, the delta block)
-            for _f in modules.builtin modules.builtin.modinfo; do [ ! -f "$1/$_f" ] || { rm -f "$DISK/$_os/lib/modules/$_krel/$_f"; cp "$1/$_f" "$DISK/$_os/lib/modules/$_krel/"; }; done
             [ -e "$DISK/$_os/lib/modules/$_krel/modules.order" ] || : > "$DISK/$_os/lib/modules/$_krel/modules.order"
             if [ -z "${MU300_NO_DEPMOD:-}" ] && command -v depmod >/dev/null; then depmod -b "$DISK/$_os" "$_krel" 2>/dev/null || true; fi
         fi
@@ -3617,6 +3622,24 @@ boot_update_run() {
     printf 'boot: updated to %s (kernel %s bytes, ramdisk %s bytes). If it does not start, the device falls back\n' "$tag" "$nksz" "$nrsz"
     printf '      to Android by itself; mu300-update rollback-boot restores the previous image.\n'
     BOOT_CHANGED=1
+}
+
+# boot_cmd: `mu300-update boot` - the kernel step of the latest release (MU300_RELEASE names one). The run ends 0 when
+# the step did, whether it wrote the image or found the slot holding it already: an adopt writes nothing and changes
+# no BOOT_CHANGED, and the last `[ -n "$BOOT_CHANGED" ] && ...` of the old arm made that success a failure (the
+# device round's 'boot: already up to date' came back rc=1, 2026-11-29).
+boot_cmd() {
+    mounted_disk
+    t=${MU300_RELEASE:-$(latest_release)}
+    [ -n "$t" ] || die "could not reach GitHub ($(offline_why))"
+    boot_downgrade_ok "$t" || return 1
+    boot_update "$t" || return 1
+    rm -rf "$STAGE"
+    if [ -n "${BOOT_CHANGED:-}" ]; then
+        printf '\n'
+        reboot_goes_to_android || printf 'Reboot to start the new kernel.\n'
+    fi
+    return 0
 }
 
 # Ubuntu 26.04 needs a mainline kernel: its GNU tar opens every file below the top with openat2(RESOLVE_BENEATH),
@@ -4858,9 +4881,7 @@ case ${1:-check} in
     status) shift; status_json "$@" ;;
     releases) mounted_disk; releases_json ;;
     inspect) mounted_disk; inspect_json "${2:-}" ;;
-    boot) mounted_disk; t=${MU300_RELEASE:-$(latest_release)}; [ -n "$t" ] || die "could not reach GitHub ($(offline_why))"
-          boot_downgrade_ok "$t" || exit 1
-          boot_update "$t" || exit 1; rm -rf "$STAGE"; [ -n "${BOOT_CHANGED:-}" ] && { printf '\n'; reboot_goes_to_android || printf 'Reboot to start the new kernel.\n'; } ;;
+    boot) boot_cmd ;;
     rollback) shift; rollback "$@" ;;
     rollback-boot) rollback_boot ;;
     kernel) shift; kernel_cmd "$@" ;;
