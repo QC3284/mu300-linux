@@ -770,7 +770,7 @@ class System(ApiCase):
 class Jobs(ApiCase):
     def test_one_job_that_outlives_the_call(self):
         self.tool('mu300-update', 'echo "line 1 https://github.com/x/y/releases/download/v1/secret?token=abc"; '
-                  'echo "line 2"; [ "$1" = check ] && sleep 2; exit 3')
+                  'echo "line 2"; [ "$1" = check ] && sleep 5; exit 3')
         for shell in self.each_shell():
             self.ok(shell, 'job.clear')
             self.assertEqual(self.ok(shell, 'update.check'), {'ok': 1, 'job': 'update-check'})
@@ -787,6 +787,26 @@ class Jobs(ApiCase):
             self.refused(shell, 'job.cancel', {}, 'failed')
             self.ok(shell, 'job.clear')
             self.assertEqual(self.ok(shell, 'job.status')['job']['state'], 'none')
+
+    def test_a_job_that_ends_while_it_is_looked_at_is_done(self):
+        # the job's shell writes its status (rc) and then ends; a look that found no status and then no process
+        # must look for the status once more before it calls the job interrupted: on a loaded machine a job that
+        # ended well was now and then reported "interrupted". (tests/test_android_web.py has the same case for
+        # the installer's jobs.) The stub's kill -0 of a dead pid writes the status, the way that shell would.
+        code = ('kill() { [ "$1" = -0 ] && [ ! -e "$JOB/rc.once" ] && : > "$JOB/rc.once" && echo 3 > "$JOB/rc"; '
+                'command kill "$@"; }; '
+                'job_state; rm -f "$JOB/rc"; job_state')
+        dead = subprocess.Popen(['true'])
+        dead.wait()
+        for shell in self.each_shell():
+            job = self.run_dir / 'job'
+            shutil.rmtree(job, ignore_errors=True)
+            job.mkdir(parents=True)
+            (job / 'kind').write_text('update-check\n')
+            (job / 'pid').write_text(f'{dead.pid}\n')
+            r = subprocess.run(shell + ['-c', f'MU300_LIB=1; . "{API}"; ' + code],
+                               capture_output=True, text=True, env=self.env(), timeout=60)
+            self.assertEqual(r.stdout.split(), ['done', 'interrupted'], r.stderr)
 
     def test_an_update_or_a_kernel_is_never_stopped_half_way(self):
         self.tool('mu300-update', 'echo "mu300-update\x1f$1\x1f$2" >> "$STUBLOG/calls"; sleep 3')

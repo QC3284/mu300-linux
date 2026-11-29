@@ -429,7 +429,7 @@ class Offline(UpdateBase):
             (self.disk / 'openwrt-luci/etc/mu300/image-version').write_text('v2026.12.01\n')
             src = UPDATE.read_text()
             self.assertLess(src.index('downgrade_ok "$tag" $(apply_targets "$@")'), src.index('exec sh "$STAGE/mu300-update" apply'))
-            self.assertIn('boot_downgrade_ok "$t" || exit 1', src)
+            self.assertIn('boot_downgrade_ok "$t" || return 1', src)
             self.assertIn('boot_downgrade_ok "$t" || { echo "$old" > "$KERNEL_CHOICE"', src)
 
     def test_a_directory_names_its_release_by_its_root_filesystem(self):

@@ -1147,9 +1147,16 @@ m_logs() {
 job_alive() { _p=$(first "$JOB/pid"); [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; }
 job_state() {
     [ -s "$JOB/kind" ] || { echo none; return; }
-    if [ -s "$JOB/rc" ]; then echo done
-    elif job_alive; then echo running
-    elif [ -n "$(first "$JOB/pid")" ]; then echo interrupted
+    if [ -s "$JOB/rc" ]; then echo done; return; fi
+    if job_alive; then echo running; return; fi
+    if [ -n "$(first "$JOB/pid")" ]; then
+        # the job's shell writes its status and then exits; a status call can arrive in between, before the write
+        # is there to read, and would call a job that ended "interrupted" (seen on a loaded machine). Give the
+        # write a moment - the answer is what the caller acts on.
+        sleep 0.05 2>/dev/null || sleep 1
+        [ -s "$JOB/rc" ] && { echo done; return; }
+        job_alive && { echo running; return; }
+        echo interrupted
     # started a moment ago, its pid not written yet
     elif [ $(( $(date +%s) - $(first "$JOB/started" || echo 0) )) -lt 10 ]; then echo running
     else echo interrupted; fi
