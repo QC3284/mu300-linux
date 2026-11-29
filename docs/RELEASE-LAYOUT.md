@@ -7,8 +7,24 @@
 |---|---|---|
 | `mu300-immortalwrt-<ver>-rootfs.tar.gz` | `mu300-immortalwrt-rootfs.tar.gz` | same tree + a `./features` marker (`sdcard`, `gpt-root`; **not** `linux-slot`, we install on slot b only). The asset name is the image's identity, `immortalwrt`, as the image's own `etc/mu300/image-manifest.gz` head says; a system in a legacy `openwrt`/`openwrt-luci` directory takes it too (`mu300-update` `rootfs_asset`) |
 | `mu300-update` (from the tree) | `mu300-update` | the updater script itself, so a device can switch to it before changing anything |
-| `boot-linux.img` (64 MiB flashable) | **open gap**: `mu300-kernel-7.2.tar.gz` needs `./Image` + `./lib/modules/7.2.8` + `./features` | the kernel side is not derivable from the flashable image; a bundle needs the kernel build's `Image` and ramdisk segment. Until that exists, releases carry the rootfs + updater only, and the kernel is updated by the Magisk path. |
+| `boot-linux.img` (64 MiB flashable) | `mu300-kernel-7.2.tar.gz` | not derivable from the flashable image: made when `IMAGE_FILE` (the kernel build's `Image`) and `RAMDISK_GENERIC` are given; holds `./Image`, `./ramdisk-generic.lz4`, `./kernel.release`, `./modules/*.ko`, `./devices`, `./features`. Without them a release carries the rootfs + updater only and the kernel is updated by the Magisk path. Its directory members are gated (see below). |
 | `SHA256SUMS` | `SHA256SUMS` | over every asset |
+
+## Kernel bundles carry their directory members
+
+A kernel bundle (`mu300-kernel-<release>.tar.gz`) is unpacked on the device by busybox `tar`, which is asked for
+members by exact name - `./Image`, `./ramdisk-generic.lz4`, `./kernel.release`, `./modules`. GNU tar on a build
+host happily expands `./modules` over `./modules/*.ko` even when the archive has no directory member; busybox stops
+with `tar: ./modules: not found in archive`, and the boot step changes nothing (2026-11-22, the
+`v2026.11.22.1-test` S0 bundle: packed from a file-only list, every host check passed, the device refused it before
+writing anything).
+
+Build bundles with the trailing dot - `tar -C DIR -czf OUT.tar.gz .` - which writes `./` and every directory below
+it as members; never list the files only. `tools/check-kernel-bundle.py BUNDLE` refuses a bundle without the
+members (and without `./Image`, `./kernel.release`, one `./modules/*.ko`); `tools/make-release-layout.sh` and
+`upstream/make-bundle.sh` run it right after packing, and `tools/check-update-audit.sh` runs it for the
+`mu300-kernel-7.2.tar.gz` beside the image (or the 4th argument). The legacy 5.4 builder (`tools/make-release.sh`)
+predates `./kernel.release`, so it is not gated.
 
 ## The image must carry the updater's helper
 

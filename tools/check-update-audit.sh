@@ -1,6 +1,6 @@
 #!/bin/sh
 # Audit an update image: what makes an update carry the user's files over must be in it, and sound.
-#   tools/check-update-audit.sh IMAGE.tar.gz BUSYBOX_PATH UNION[,UNION...]
+#   tools/check-update-audit.sh IMAGE.tar.gz BUSYBOX_PATH UNION[,UNION...] [KERNEL_BUNDLE.tar.gz]
 #
 # An update to an image without these keeps only the places keep_list names and replaces everything else: the
 # config-migration gap of v2026.11.08.1 and every image of this line before it. opt/mu300/bin/mu300-carry is the
@@ -16,10 +16,15 @@
 #   MU300_AUDIT_TOOLS=DIR       where image-manifest.py is (default: this script's directory)
 #   MU300_AUDIT_EXACT_UNIONS=1  the image must have no union manifest of a system other than UNIONs (the older
 #                               per-system images); a layout release serves every OpenWrt system, so it has more
+#
+# The kernel bundle beside the image (mu300-kernel-7.2.tar.gz) is checked for the directory members the device's
+# busybox tar needs; name another bundle as the 4th argument.
 set -eu
 IMG=${1:?usage: tools/check-update-audit.sh IMAGE.tar.gz BUSYBOX_PATH UNION[,UNION...]}
 BB=${2:?usage: tools/check-update-audit.sh IMAGE.tar.gz BUSYBOX_PATH UNION[,UNION...]}
 UNIONS=${3:?usage: tools/check-update-audit.sh IMAGE.tar.gz BUSYBOX_PATH UNION[,UNION...]}
+KB=${4:-}
+[ -n "$KB" ] || { _sib=$(dirname "$IMG")/mu300-kernel-7.2.tar.gz; [ ! -f "$_sib" ] || KB=$_sib; }
 TOOLS=${MU300_AUDIT_TOOLS:-$(cd "$(dirname "$0")" && pwd)}
 T=$(mktemp -d) || exit 1
 trap 'rm -rf "$T"' EXIT INT TERM
@@ -84,6 +89,17 @@ if [ "${MU300_AUDIT_EXACT_UNIONS:-0}" = 1 ]; then
     want=$(printf '%s\n' "$UNIONS" | tr ',' '\n' | grep -c . || true)
     have=$(grep -c '^opt/mu300/lib/image-manifests/.*\.gz$' "$L" || true)
     [ "$have" = "$want" ] || { echo "$IMG has manifests of another system in opt/mu300/lib/image-manifests" >&2; fail=1; }
+fi
+# the release's kernel bundle: the device unpacks it with busybox tar by exact member name, so ./ and ./modules/
+# must be directory members (2026-11-22, the v2026.11.22.1-test S0 bundle: packed from a file-only list, every host
+# check passed because GNU tar expands './modules', and the device stopped with './modules: not found in archive')
+if [ -n "$KB" ]; then
+    if [ -f "$KB" ]; then
+        python3 "$TOOLS/check-kernel-bundle.py" "$KB" || fail=1
+    else
+        echo "$KB: named as the kernel bundle, but is not a file" >&2
+        fail=1
+    fi
 fi
 [ "$fail" = 0 ] || exit 1
 python3 "$TOOLS/image-manifest.py" check "$IMG" || exit 1

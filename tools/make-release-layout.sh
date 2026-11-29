@@ -349,7 +349,10 @@ if [ -n "${IMAGE_FILE:-}" ]; then
     rm -rf "$OUT/k/lib"
     printf '%s\n' "${MU300_DEVICES:-f50 u30air v50}" > "$OUT/k/devices"
     printf 'sdcard\nlinux-slot\ngpt-root\n' > "$OUT/k/features"
+    # the trailing dot writes ./ and ./modules/ as directory members: the device unpacks the bundle with busybox
+    # tar by exact member name, and a bundle packed from a file-only list fails there (2026-11-22)
     tar --owner=0 --group=0 -czf "$OUT/mu300-kernel-7.2.tar.gz" -C "$OUT/k" .
+    python3 "$TREE/tools/check-kernel-bundle.py" "$OUT/mu300-kernel-7.2.tar.gz" || exit 1
     rm -rf "$OUT/k"
     echo "  mu300-kernel-7.2.tar.gz $(stat -c%s "$OUT/mu300-kernel-7.2.tar.gz") B"
 else

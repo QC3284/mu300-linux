@@ -69,4 +69,6 @@ fi
 # another installer's layout, FINDINGS 178)
 printf 'sdcard\nlinux-slot\ngpt-root\n' > "$W/b/features"
 tar -C "$W/b" -czf "$OUT" .
+# the device unpacks this with busybox tar by exact member name: ./ and ./modules/ must be directory members
+python3 "$TOP/tools/check-kernel-bundle.py" "$OUT" || exit 1
 echo "$OUT: kernel $krel, $(ls "$W/b/modules" | wc -l | tr -d ' ') modules ($(du -sk "$W/b/modules" | cut -f1) KiB), ramdisk segment $(wc -c < "$W/b/ramdisk-generic.lz4" | tr -d ' ') bytes"
