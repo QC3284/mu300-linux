@@ -107,6 +107,35 @@ if [ -f "$_uc" ]; then
     mkdir -p "$OUT/r/etc/mu300"
     cp "$_uc" "$OUT/r/etc/mu300/update-source"
 fi
+# S1 Bluetooth: the base image carries the BlueZ/dbus packages, but the device-side glue is this tree's files
+# (one owner; editing a script does not change the base sha). check-s1-bt.py verifies the packed image has all
+# of them, and that the vendor driver is not loaded by the vendor list as well.
+echo '== S1 Bluetooth =='
+for _of in "etc/init.d/unisoc-bt" "opt/mu300/bin/bluetooth-start" "opt/mu300/bin/extra-modules"; do
+    [ -f "$TREE/rootfs/overlay/$_of" ] || { echo "S1 file missing from the tree: $_of" >&2; exit 1; }
+    mkdir -p "$OUT/r/$(dirname "$_of")"
+    cp "$TREE/rootfs/overlay/$_of" "$OUT/r/$_of"
+    chmod 755 "$OUT/r/$_of"
+done
+for _of in "lib/firmware/bt_configure_pskey.ini" "lib/firmware/bt_configure_rf.ini" \
+           "lib/upgrade/keep.d/unisoc-bt" "etc/mu300/bluetooth.conf.example"; do
+    [ -f "$TREE/rootfs/overlay/$_of" ] || { echo "S1 file missing from the tree: $_of" >&2; exit 1; }
+    mkdir -p "$OUT/r/$(dirname "$_of")"
+    cp "$TREE/rootfs/overlay/$_of" "$OUT/r/$_of"
+    chmod 644 "$OUT/r/$_of"
+done
+# F7: these are the blocks the controller is configured with; a different file is a different radio behaviour.
+[ "$(sha256sum "$OUT/r/lib/firmware/bt_configure_pskey.ini" | cut -d' ' -f1)" = \
+  c0b8e544971b17aeee231a71bd1084d0792978abf998db041c21e0b1402199d6 ] || { echo "the PSKey ini is not the F7 file" >&2; exit 1; }
+[ "$(sha256sum "$OUT/r/lib/firmware/bt_configure_rf.ini" | cut -d' ' -f1)" = \
+  e4b3e4f1b6ecdd821a0fcef7ce63a07b90ddbb8d7e17d8ad87578725b8bc8a98 ] || { echo "the RF ini is not the F7 file" >&2; exit 1; }
+for _link in S60dbus:dbus K40dbus:dbus S61unisoc-bt:unisoc-bt K39unisoc-bt:unisoc-bt \
+             S62bluetoothd:bluetoothd K38bluetoothd:bluetoothd; do
+    _name=${_link%%:*}
+    _target=${_link#*:}
+    [ -L "$TREE/rootfs/overlay/etc/rc.d/$_name" ] || { echo "S1 rc.d link missing from the tree: $_name" >&2; exit 1; }
+    ln -sfn "../init.d/$_target" "$OUT/r/etc/rc.d/$_name"
+done
 # The image carries the AT client and the SIM-slot files of this release, again because the rootfs input is a
 # prebuilt image: mu300-at is where a slot-1 request with no slot-1 reader is answered instead of opening the
 # active card's tty, the uci-defaults script gives an updated device (whose /etc/config the update keeps) the

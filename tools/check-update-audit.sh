@@ -90,6 +90,16 @@ if [ "${MU300_AUDIT_EXACT_UNIONS:-0}" = 1 ]; then
     have=$(grep -c '^opt/mu300/lib/image-manifests/.*\.gz$' "$L" || true)
     [ "$have" = "$want" ] || { echo "$IMG has manifests of another system in opt/mu300/lib/image-manifests" >&2; fail=1; }
 fi
+# S1 Bluetooth: the packages are in the derived base, the device-side glue is this tree's, and an image without it
+# boots with dbus and no bridge between the vendor driver and BlueZ. The deep check is tools/check-s1-bt.py; this is
+# the cheap one, on member names, so a layout that forgets the '== S1 Bluetooth ==' block fails at the audit too.
+for _f in etc/init.d/unisoc-bt opt/mu300/bin/bluetooth-start opt/mu300/bin/extra-modules \
+          lib/firmware/bt_configure_pskey.ini lib/firmware/bt_configure_rf.ini \
+          lib/upgrade/keep.d/unisoc-bt etc/mu300/bluetooth.conf.example \
+          etc/rc.d/S60dbus etc/rc.d/K40dbus etc/rc.d/S61unisoc-bt etc/rc.d/K39unisoc-bt \
+          etc/rc.d/S62bluetoothd etc/rc.d/K38bluetoothd; do
+    needs "$_f"
+done
 # the release's kernel bundle: the device unpacks it with busybox tar by exact member name, so ./ and ./modules/
 # must be directory members (2026-11-22, the v2026.11.22.1-test S0 bundle: packed from a file-only list, every host
 # check passed because GNU tar expands './modules', and the device stopped with './modules: not found in archive')

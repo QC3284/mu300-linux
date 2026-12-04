@@ -1,0 +1,3 @@
+# The Bluetooth address the user set in /etc/mu300/bluetooth.conf must survive an update: it is the identity
+# the controller advertises, and /etc/mu300 is carried over as a directory.
+/etc/mu300/bluetooth.conf

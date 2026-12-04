@@ -1,18 +1,26 @@
 #!/bin/sh
 # Bring up the SC2355 (Marlin3) Bluetooth controller for BlueZ.
 # sprdbt_tty exposes the controller as an H4 tty (/dev/ttyBT0) over the shared WCN PCIe link;
-# mu300-bt-init uploads the vendor PSKey/RF blocks (bt_configure_*.ini from Android's /vendor/etc)
+# mu300-bt-init uploads the vendor PSKey/RF blocks (bt_configure_*.ini, taken from Android's /vendor/etc)
 # and exec'd btattach keeps the hci_uart line discipline attached for as long as the service runs.
 set -e
 CONF=/etc/mu300/bluetooth.conf
 STATE=/var/lib/mu300/bdaddr
 FW=/usr/lib/firmware
+LOCK=/var/lock/mu300-bluetooth.lock
+
+# one instance only: a second one would push the PSKey/RF blocks into a tty btattach already holds. The loader
+# keeps the fd open (exec 9>), so the lock lives as long as btattach, the foreground process, does.
+mkdir -p "${LOCK%/*}"
+exec 9>"$LOCK"
+flock -n 9 || { echo "bluetooth-start is already running" >&2; exit 1; }
 
 # the WCN platform driver is loaded by mu300-wifi; modprobe is a no-op if it is already there
 grep -q "^wcn_bsp " /proc/modules || modprobe wcn_bsp
 grep -q "^sprdbt_tty " /proc/modules || modprobe sprdbt_tty
-for n in $(seq 1 10); do [ -c /dev/ttyBT0 ] && break; sleep 1; done
-[ -c /dev/ttyBT0 ] || { echo "no /dev/ttyBT0" >&2; exit 1; }
+# 60 s: on a cold boot the modem side of the combo chip can come up well after the root filesystem does
+for n in $(seq 1 60); do [ -c /dev/ttyBT0 ] && break; sleep 1; done
+[ -c /dev/ttyBT0 ] || { echo "no /dev/ttyBT0 after 60 s" >&2; exit 1; }
 
 # BDADDR= in bluetooth.conf wins; otherwise a stable locally administered address derived from machine-id
 BDADDR=$(sed -n 's/^BDADDR=\([0-9A-Fa-f:]\{17\}\)$/\1/p' "$CONF" 2>/dev/null | tail -n1)
@@ -27,10 +35,19 @@ if [ -z "$BDADDR" ]; then
     BDADDR=$(cat "$STATE")
 fi
 
-# power-cycle the BT function of the combo chip so the controller starts from its ROM defaults
-rfkill block bluetooth || true
+# Power-cycle the Bluetooth function of the combo chip so the controller starts from its ROM defaults. The image
+# has no rfkill command (the /etc/rc.button/rfkill script handles the key, not the radio), so write the sysfs
+# interface of every RFKill switch directly: 1 blocks, then 0 unblocks. A machine with no entry keeps its state.
+for _soft in /sys/class/rfkill/rfkill*/soft; do
+    [ -w "$_soft" ] || continue
+    echo 1 > "$_soft" 2>/dev/null || true
+done
 sleep 1
-rfkill unblock bluetooth
+for _soft in /sys/class/rfkill/rfkill*/soft; do
+    [ -w "$_soft" ] || continue
+    echo 0 > "$_soft" 2>/dev/null || true
+done
 sleep 2
+
 /opt/mu300/bin/mu300-bt-init -d /dev/ttyBT0 -p "$FW/bt_configure_pskey.ini" -r "$FW/bt_configure_rf.ini" -a "$BDADDR"
 exec btattach -B /dev/ttyBT0 -P h4

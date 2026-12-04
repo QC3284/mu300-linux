@@ -1,0 +1,18 @@
+# The Bluetooth userspace the S1 base adds to the pinned .25.4 image, one pinned archive per line:
+# sha256, file name, feed directory (relative to MU300_BT_APK_MIRROR). The mirror is
+# https://mirrors.ustc.edu.cn/immortalwrt/releases/25.12.2/packages/aarch64_generic by default.
+# The eight kmod-* 6.12.103 packages these drag in are removed by the build: the kernel
+# has the Bluetooth stack built in (see PLAN-s1-bt-20261204.txt, fact F1), so those modules are dead
+# weight for a kernel this image does not run.
+5b6954f6c48e957fafa6216891af69c878da57d1b64ac8dd2ef8be0dc2577f0b  bluez-daemon-5.83-r1.apk       packages
+2bee4fc3681fd8897597f75bf979c9081f3007e8dcb8fa3326abaf6c3ef66fc6  bluez-utils-5.83-r1.apk        packages
+a7c4bbb2f9968eec27510f2d14afac3ff226a8fe0bc80a94f26194e2ff51feab  bluez-utils-extra-5.83-r1.apk  packages
+16b55e07add98d27ae3f1db749e08905b0875675655e562379ea91d75d343197  bluez-libs-5.83-r1.apk         packages
+810c25c52a49bc06bbae77a707f59477b43a4584b4c072d6169cdbda11568a8f  dbus-1.16.2-r4.apk             packages
+a4c64266e7cb93e941f4f9453f2851e2a59c00c7ce3cfddd839c00db6e1c5028  libdbus-1.16.2-r4.apk          packages
+a34880df921f454dc7e31c182045e3d75a7c85f05ecac1c9380f3071b9d63348  libexpat-2.8.4-r1.apk          packages
+fdb0757a836ca0264fe090195b3b7817bca194f0dfcb2e00b13efa0704ef7ea3  glib2-2.82.0-r1.apk            packages
+173a6bdebf73f0555df5172891f3e4e0c415d228ff1c4958fd438fc94300c42c  libattr-2.5.2-r3.apk           packages
+4508aaff31356e9cbe7b408925aedda34c455a11df56530efe5298eb07e5040e  libffi-3.4.7-r1.apk            packages
+6287996ef8ab2cbc7dd16fdf60361c7730fd0e7426d9f137996945641b34c243  libpcre2-10.47-r1.apk          base
+0e6fe9c37ad34276a2043fd383a6420d0acbb602ee3f66995ffce0abcdd4feb1  libical-3.0.20-r1.apk          packages

@@ -1,2 +1,5 @@
-# Copy to /etc/mu300/bluetooth.conf to override the generated address.
+# Copy to /etc/mu300/bluetooth.conf to give the adapter a fixed address.
+# Without this file the address is derived from /etc/machine-id (and kept in /var/lib/mu300/bdaddr).
+# The address is applied by /etc/init.d/unisoc-bt before the HCI attach; the daemon that serves it is
+# bluetoothd (BlueZ), started after unisoc-bt so the controller exists when it registers the adapter.
 #BDADDR=02:00:00:00:00:01
